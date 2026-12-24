@@ -12,17 +12,25 @@ android {
         applicationId = "com.trinetra.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "DEFAULT_API_BASE_URL", "\"https://trinetra-736896027702.asia-southeast1.run.app\"")
     }
 
     signingConfigs {
-        getByName("debug") {
-            enableV1Signing = true
-            enableV2Signing = true
+        create("release") {
+            val keystoreFile = file(System.getenv("TRINETRA_KEYSTORE_PATH") ?: "${System.getProperty("user.home")}/.android/trinetra-release.jks")
+            if (keystoreFile.exists()) {
+                storeFile = keystoreFile
+                storePassword = System.getenv("TRINETRA_KEYSTORE_PASS") ?: "trinetra-release-key"
+                keyAlias = System.getenv("TRINETRA_KEY_ALIAS") ?: "trinetra"
+                keyPassword = System.getenv("TRINETRA_KEY_PASS") ?: "trinetra-release-key"
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
         }
     }
 
@@ -30,7 +38,12 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            val releaseSigning = signingConfigs.findByName("release")
+            signingConfig = if (releaseSigning?.storeFile?.exists() == true) {
+                releaseSigning
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

@@ -35,6 +35,20 @@ function resolveWebDistDir(): string | null {
   return null;
 }
 
+function resolveDownloadsDir(): string | null {
+  const candidates = [
+    path.resolve(process.cwd(), 'server/downloads'),
+    path.resolve(process.cwd(), 'downloads'),
+    path.resolve(process.cwd(), '../server/downloads'),
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(dir)) {
+      return dir;
+    }
+  }
+  return null;
+}
+
 export function createApp(
   repository: TrinetraRepository = createDefaultRepository(),
   controlBus: SignalingControlBus = new SignalingControlBus()
@@ -97,11 +111,43 @@ export function createApp(
   app.use('/api/pairing', createPairingRouter(repository));
   app.use('/api/sessions', createSessionsRouter(repository, controlBus));
 
+  const apkAliases: Record<string, string> = {
+    'trinetra-arm64-v8a.apk': 'app-arm64-v8a-release.apk',
+    'app-arm64-v8a-release.apk': 'app-arm64-v8a-release.apk',
+    'trinetra-armeabi-v7a.apk': 'app-armeabi-v7a-release.apk',
+    'app-armeabi-v7a-release.apk': 'app-armeabi-v7a-release.apk',
+  };
+
+  app.get('/downloads/:filename', (req, res) => {
+    const requested = req.params.filename;
+    const targetFile = apkAliases[requested];
+    const downloadsDir = resolveDownloadsDir();
+    if (!targetFile || !downloadsDir) {
+      res.status(404).json({ error: 'APK artifact not found' });
+      return;
+    }
+    const filePath = path.join(downloadsDir, targetFile);
+    if (!fs.existsSync(filePath)) {
+      res.status(404).json({ error: 'APK file not available on server' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', `attachment; filename="${requested}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.sendFile(filePath);
+  });
+
   const webDist = resolveWebDistDir();
   if (webDist && env.NODE_ENV !== 'test') {
     app.use(express.static(webDist));
     app.get('*', (req, res, next) => {
-      if (req.path.startsWith('/api/') || req.path.startsWith('/ws') || req.path === '/health') {
+      if (
+        req.path.startsWith('/api/') ||
+        req.path.startsWith('/downloads/') ||
+        req.path.startsWith('/ws') ||
+        req.path === '/health'
+      ) {
         next();
         return;
       }

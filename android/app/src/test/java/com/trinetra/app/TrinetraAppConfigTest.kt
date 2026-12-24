@@ -7,6 +7,6 @@ class TrinetraAppConfigTest {
     @Test
     fun appPackageAndVersionAreValid() {
         assertEquals("com.trinetra.app", BuildConfig.APPLICATION_ID)
-        assertEquals("0.1.0", BuildConfig.VERSION_NAME)
+        assertEquals("0.1.1", BuildConfig.VERSION_NAME)
     }
 }
