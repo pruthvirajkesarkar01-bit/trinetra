@@ -75,6 +75,8 @@ class TrinetraViewModel(application: Application) : AndroidViewModel(application
                         else -> ConnectionState.UNPAIRED
                     }
                     val banner = when {
+                        capture.isCapturing && capture.audioEnabled ->
+                            "Sharing live screen + microphone audio (${capture.width}x${capture.height})."
                         capture.isCapturing ->
                             "Sharing live screen (${capture.width}x${capture.height})."
                         capture.lastStopReason != null -> capture.lastStopReason
@@ -233,7 +235,11 @@ class TrinetraViewModel(application: Application) : AndroidViewModel(application
         ConnectionService.declineSession(appContext, sessionId)
     }
 
-    fun onMediaProjectionConsentResult(resultCode: Int, data: Intent?) {
+    fun onMediaProjectionConsentResult(
+        resultCode: Int,
+        data: Intent?,
+        shareAudio: Boolean = false,
+    ) {
         val incoming = _uiState.value.incomingSession
         if (resultCode != android.app.Activity.RESULT_OK || data == null) {
             if (incoming != null) {
@@ -245,7 +251,7 @@ class TrinetraViewModel(application: Application) : AndroidViewModel(application
             return
         }
         ScreenCaptureCoordinator.setIncomingSessionRequest(null)
-        ScreenCaptureCoordinator.stageConsentResult(resultCode, data)
+        ScreenCaptureCoordinator.stageConsentResult(resultCode, data, shareAudio)
         ScreenCaptureService.startCaptureService(appContext)
     }
 

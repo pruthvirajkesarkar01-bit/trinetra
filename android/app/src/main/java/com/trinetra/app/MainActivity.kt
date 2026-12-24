@@ -12,10 +12,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -24,6 +26,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -67,10 +73,20 @@ fun TrinetraAppNav(viewModel: TrinetraViewModel = viewModel()) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
 
+    var shareVoiceAudio by remember { mutableStateOf(true) }
+
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        viewModel.onMediaProjectionConsentResult(result.resultCode, result.data)
+        val micGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        viewModel.onMediaProjectionConsentResult(
+            resultCode = result.resultCode,
+            data = result.data,
+            shareAudio = shareVoiceAudio && micGranted,
+        )
     }
 
     val launchScreenSharePrompt = {
@@ -78,30 +94,37 @@ fun TrinetraAppNav(viewModel: TrinetraViewModel = viewModel()) {
         mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
     }
 
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
+    val permissionsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
     ) {
         launchScreenSharePrompt()
     }
 
     val requestStartScreenSharing = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (granted) {
-                launchScreenSharePrompt()
-            } else {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
+        val needed = mutableListOf<String>()
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (
+            shareVoiceAudio &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+                PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (needed.isNotEmpty()) {
+            permissionsLauncher.launch(needed.toTypedArray())
         } else {
             launchScreenSharePrompt()
         }
     }
 
     val incomingSession = state.incomingSession
-    if (incomingSession != null && !state.captureState.isCapturing) {
+    if (incomingSession != null && !(state.captureState.isCapturing && state.captureState.isWebRtcActive)) {
         AlertDialog(
             onDismissRequest = { viewModel.declineIncomingSession(incomingSession.sessionId) },
             containerColor = Navy900,
@@ -117,6 +140,16 @@ fun TrinetraAppNav(viewModel: TrinetraViewModel = viewModel()) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = shareVoiceAudio,
+                            onCheckedChange = { shareVoiceAudio = it }
+                        )
+                        Text(
+                            text = "Share microphone voice audio (requires Microphone permission)",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
             },
             confirmButton = {

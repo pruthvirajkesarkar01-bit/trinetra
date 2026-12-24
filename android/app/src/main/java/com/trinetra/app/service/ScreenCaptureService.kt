@@ -1,5 +1,6 @@
 package com.trinetra.app.service
 
+import android.Manifest
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,6 +9,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
@@ -22,6 +24,7 @@ import android.os.IBinder
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.trinetra.app.MainActivity
 import com.trinetra.app.webrtc.WebRtcControlListener
 import com.trinetra.app.webrtc.WebRtcScreenStreamer
@@ -43,10 +46,25 @@ class ScreenCaptureService : Service() {
         }
 
         override fun onCapturedContentResize(width: Int, height: Int) {
-            if (width <= 0 || height <= 0 || webRtcStreamer != null) return
+            if (width <= 0 || height <= 0) return
             val density = resources.displayMetrics.densityDpi
             val scaled = CaptureDimensionCalculator.computeScaledDimensions(width, height, density)
-            recreateLocalCaptureSurface(scaled)
+            val streamer = webRtcStreamer
+            if (streamer != null) {
+                streamer.updateCaptureFormat(scaled.width, scaled.height)
+                val current = ScreenCaptureCoordinator.state.value
+                if (current.isCapturing) {
+                    ScreenCaptureCoordinator.updateActive(
+                        width = scaled.width,
+                        height = scaled.height,
+                        contentVisible = current.contentVisible,
+                        isWebRtcActive = current.isWebRtcActive,
+                        audioEnabled = current.audioEnabled,
+                    )
+                }
+            } else {
+                recreateLocalCaptureSurface(scaled)
+            }
         }
 
         override fun onCapturedContentVisibilityChanged(isVisible: Boolean) {
@@ -55,7 +73,9 @@ class ScreenCaptureService : Service() {
                 ScreenCaptureCoordinator.updateActive(
                     width = current.width,
                     height = current.height,
-                    contentVisible = isVisible
+                    contentVisible = isVisible,
+                    isWebRtcActive = current.isWebRtcActive,
+                    audioEnabled = current.audioEnabled,
                 )
             }
         }
@@ -77,29 +97,60 @@ class ScreenCaptureService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                startForegroundWithNotification()
-                beginCapture(consent.first, consent.second)
+                releaseCaptureResourcesOnly()
+                isStopping = false
+
+                val hasAudioPerm = ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                val useAudio = consent.third && hasAudioPerm
+
+                try {
+                    startForegroundWithNotification(useAudio)
+                    beginCapture(consent.first, consent.second, useAudio)
+                } catch (t: Throwable) {
+                    stopCaptureAndSelf(
+                        "Screen capture error: ${t.message ?: t.javaClass.simpleName}"
+                    )
+                }
             }
             else -> stopSelf()
         }
         return START_NOT_STICKY
     }
 
-    private fun startForegroundWithNotification() {
+    private fun startForegroundWithNotification(includeMicrophone: Boolean) {
         ensureNotificationChannel()
-        val notification = buildOngoingNotification()
+        val notification = buildOngoingNotification(includeMicrophone)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            )
+            var serviceType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && includeMicrophone) {
+                serviceType = serviceType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
+            startForeground(NOTIFICATION_ID, notification, serviceType)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
     }
 
-    private fun beginCapture(resultCode: Int, data: Intent) {
+    private fun releaseCaptureResourcesOnly() {
+        WebRtcSessionBridge.clearStreamer()
+        runCatching { webRtcStreamer?.release() }
+        webRtcStreamer = null
+        runCatching { mediaProjection?.unregisterCallback(projectionCallback) }
+        runCatching { virtualDisplay?.release() }
+        runCatching { imageReader?.close() }
+        runCatching { mediaProjection?.stop() }
+        runCatching { captureThread?.quitSafely() }
+        virtualDisplay = null
+        imageReader = null
+        mediaProjection = null
+        captureThread = null
+        captureHandler = null
+    }
+
+    private fun beginCapture(resultCode: Int, data: Intent, includeAudio: Boolean) {
         val rawDimensions = readScreenDimensions()
         val scaled = CaptureDimensionCalculator.computeScaledDimensions(
             rawWidth = rawDimensions.width,
@@ -109,7 +160,7 @@ class ScreenCaptureService : Service() {
 
         val pendingWebRtc = ScreenCaptureCoordinator.activeSessionForCapture
         if (pendingWebRtc != null) {
-            startWebRtcCapture(pendingWebRtc, data, scaled)
+            startWebRtcCapture(pendingWebRtc, data, scaled, includeAudio)
             return
         }
 
@@ -135,6 +186,7 @@ class ScreenCaptureService : Service() {
         session: PendingWebRtcSession,
         consentData: Intent,
         dims: CaptureDimensions,
+        includeAudio: Boolean,
     ) {
         val streamer = WebRtcScreenStreamer(
             context = applicationContext,
@@ -163,9 +215,16 @@ class ScreenCaptureService : Service() {
             height = dims.height,
             iceServers = session.iceServers,
             projectionCallback = projectionCallback,
+            includeAudio = includeAudio,
         )
         WebRtcSessionBridge.bindStreamer(session.sessionId, streamer, dims.width, dims.height)
-        ScreenCaptureCoordinator.updateActive(dims.width, dims.height, contentVisible = true)
+        ScreenCaptureCoordinator.updateActive(
+            width = dims.width,
+            height = dims.height,
+            contentVisible = true,
+            isWebRtcActive = true,
+            audioEnabled = includeAudio,
+        )
     }
 
     private fun recreateLocalCaptureSurface(dims: CaptureDimensions) {
@@ -194,7 +253,13 @@ class ScreenCaptureService : Service() {
             captureHandler
         )
 
-        ScreenCaptureCoordinator.updateActive(dims.width, dims.height, contentVisible = true)
+        ScreenCaptureCoordinator.updateActive(
+            width = dims.width,
+            height = dims.height,
+            contentVisible = true,
+            isWebRtcActive = false,
+            audioEnabled = false,
+        )
     }
 
     private fun readScreenDimensions(): CaptureDimensions {
@@ -256,7 +321,7 @@ class ScreenCaptureService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildOngoingNotification(): Notification {
+    private fun buildOngoingNotification(includeMicrophone: Boolean): Notification {
         val openAppIntent = PendingIntent.getActivity(
             this,
             100,
@@ -273,10 +338,16 @@ class ScreenCaptureService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val bodyText = if (includeMicrophone) {
+            "Screen and microphone voice audio are shared. Tap Stop Sharing to end immediately."
+        } else {
+            "Your screen is shared. Tap Stop Sharing to end immediately."
+        }
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.presence_video_online)
             .setContentTitle("TRINETRA Screen Sharing Active")
-            .setContentText("Your screen is shared. Tap Stop Sharing to end immediately.")
+            .setContentText(bodyText)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openAppIntent)

@@ -14,6 +14,8 @@ data class CaptureDimensions(
 
 data class ScreenCaptureState(
     val isCapturing: Boolean = false,
+    val isWebRtcActive: Boolean = false,
+    val audioEnabled: Boolean = false,
     val width: Int = 0,
     val height: Int = 0,
     val framesCaptured: Long = 0L,
@@ -74,19 +76,24 @@ object ScreenCaptureCoordinator {
     private var pendingConsentData: Intent? = null
 
     @Volatile
+    var pendingShareAudio: Boolean = false
+
+    @Volatile
     var activeSessionForCapture: PendingWebRtcSession? = null
 
-    fun stageConsentResult(resultCode: Int, data: Intent) {
+    fun stageConsentResult(resultCode: Int, data: Intent, shareAudio: Boolean = false) {
         pendingResultCode = resultCode
         pendingConsentData = data
+        pendingShareAudio = shareAudio
     }
 
-    fun consumeConsentResult(): Pair<Int, Intent>? {
+    fun consumeConsentResult(): Triple<Int, Intent, Boolean>? {
         val code = pendingResultCode ?: return null
         val data = pendingConsentData ?: return null
+        val audio = pendingShareAudio
         pendingResultCode = null
         pendingConsentData = null
-        return code to data
+        return Triple(code, data, audio)
     }
 
     fun setSignalingConnected(connected: Boolean) {
@@ -101,9 +108,17 @@ object ScreenCaptureCoordinator {
         _lastControlJson.value = jsonText
     }
 
-    fun updateActive(width: Int, height: Int, contentVisible: Boolean = true) {
+    fun updateActive(
+        width: Int,
+        height: Int,
+        contentVisible: Boolean = true,
+        isWebRtcActive: Boolean = _state.value.isWebRtcActive,
+        audioEnabled: Boolean = _state.value.audioEnabled,
+    ) {
         _state.value = _state.value.copy(
             isCapturing = true,
+            isWebRtcActive = isWebRtcActive,
+            audioEnabled = audioEnabled,
             width = width,
             height = height,
             contentVisible = contentVisible,
@@ -118,9 +133,12 @@ object ScreenCaptureCoordinator {
     fun markStopped(reason: String) {
         pendingResultCode = null
         pendingConsentData = null
+        pendingShareAudio = false
         activeSessionForCapture = null
         _state.value = ScreenCaptureState(
             isCapturing = false,
+            isWebRtcActive = false,
+            audioEnabled = false,
             lastStopReason = reason,
         )
     }

@@ -22,6 +22,7 @@ export class TrinetraWebRtcClient {
   private ws: WebSocket | null = null;
   private pc: RTCPeerConnection | null = null;
   private controlChannel: RTCDataChannel | null = null;
+  private remoteStream: MediaStream | null = null;
   private statsTimer: number | null = null;
   private reconnectTimer: number | null = null;
   private reconnectAttempt = 0;
@@ -131,8 +132,10 @@ export class TrinetraWebRtcClient {
     this.cleanupPeer();
     const pc = new RTCPeerConnection({ iceServers: this.iceServers });
     this.pc = pc;
+    this.remoteStream = new MediaStream();
 
     pc.addTransceiver('video', { direction: 'recvonly' });
+    pc.addTransceiver('audio', { direction: 'recvonly' });
 
     const dc = pc.createDataChannel('trinetra-control', { ordered: true });
     this.controlChannel = dc;
@@ -140,8 +143,12 @@ export class TrinetraWebRtcClient {
     dc.onclose = () => this.callbacks.onDataChannelState?.(false);
 
     pc.ontrack = (event) => {
-      const stream = event.streams[0] ?? new MediaStream([event.track]);
-      this.callbacks.onRemoteStream(stream);
+      const target = this.remoteStream ?? new MediaStream();
+      this.remoteStream = target;
+      if (!target.getTracks().some((t) => t.id === event.track.id)) {
+        target.addTrack(event.track);
+      }
+      this.callbacks.onRemoteStream(target);
       this.callbacks.onStatusChange('connected');
     };
 
@@ -270,6 +277,7 @@ export class TrinetraWebRtcClient {
     this.controlChannel = null;
     this.pc?.close();
     this.pc = null;
+    this.remoteStream = null;
     this.callbacks.onRemoteStream(null);
   }
 

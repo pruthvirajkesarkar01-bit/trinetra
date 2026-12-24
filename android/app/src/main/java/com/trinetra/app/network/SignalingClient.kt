@@ -76,14 +76,30 @@ class SignalingClient(
         .build()
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val socketSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile
+    private var activeSocketId: Long = 0L
+    @Volatile
     private var webSocket: WebSocket? = null
+    @Volatile
+    private var socketOpenedOrConnecting = false
     private var baseUrl: String = ""
     private var deviceToken: String = ""
     private var intentionallyClosed = false
     private var reconnectAttempt = 0
 
     fun connect(serverBaseUrl: String, token: String) {
-        baseUrl = serverBaseUrl.trim().removeSuffix("/")
+        val cleanUrl = serverBaseUrl.trim().removeSuffix("/")
+        if (
+            !intentionallyClosed &&
+            socketOpenedOrConnecting &&
+            webSocket != null &&
+            baseUrl == cleanUrl &&
+            deviceToken == token
+        ) {
+            return
+        }
+        baseUrl = cleanUrl
         deviceToken = token
         intentionallyClosed = false
         reconnectAttempt = 0
@@ -100,24 +116,39 @@ class SignalingClient(
     }
 
     private fun openSocket() {
-        webSocket?.cancel()
+        mainHandler.removeCallbacksAndMessages(null)
+        val myId = socketSeq.incrementAndGet()
+        activeSocketId = myId
+        val previous = webSocket
+        webSocket = null
+        socketOpenedOrConnecting = true
+        previous?.close(1000, "Reconnecting")
+
         val request = Request.Builder().url(toWsUrl(baseUrl)).build()
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (activeSocketId != myId) return
                 reconnectAttempt = 0
                 onEvent(SignalingEvent.Connected)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (activeSocketId != myId) return
                 parseAndDispatch(text)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (activeSocketId != myId) return
+                this@SignalingClient.webSocket = null
+                socketOpenedOrConnecting = false
                 onEvent(SignalingEvent.Disconnected(reason.ifBlank { "Closed ($code)" }))
                 scheduleReconnectIfNeeded()
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (activeSocketId != myId) return
+                this@SignalingClient.webSocket = null
+                socketOpenedOrConnecting = false
                 onEvent(SignalingEvent.Disconnected(t.message ?: "Connection lost"))
                 scheduleReconnectIfNeeded()
             }
@@ -126,10 +157,13 @@ class SignalingClient(
 
     private fun scheduleReconnectIfNeeded() {
         if (intentionallyClosed || deviceToken.isBlank()) return
+        mainHandler.removeCallbacksAndMessages(null)
         val delayMs = min(30_000L, 2_000L * (1L shl min(reconnectAttempt, 4)))
         reconnectAttempt += 1
         mainHandler.postDelayed({
-            if (!intentionallyClosed) openSocket()
+            if (!intentionallyClosed && this@SignalingClient.webSocket == null) {
+                openSocket()
+            }
         }, delayMs)
     }
 

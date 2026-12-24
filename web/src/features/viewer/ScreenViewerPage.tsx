@@ -8,6 +8,8 @@ import {
   Play,
   RefreshCw,
   Square,
+  Volume2,
+  VolumeX,
   WifiOff,
 } from 'lucide-react';
 import { useAuth } from '../../app/AuthContext';
@@ -40,6 +42,7 @@ export function ScreenViewerPage() {
   const rtcClientRef = useRef<TrinetraWebRtcClient | null>(null);
 
   const [fitToScreen, setFitToScreen] = useState(true);
+  const [audioUnmuted, setAudioUnmuted] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [tapMarker, setTapMarker] = useState<{ x: number; y: number } | null>(null);
   const [screenshotNotice, setScreenshotNotice] = useState<string | null>(null);
@@ -65,8 +68,16 @@ export function ScreenViewerPage() {
         onStatusChange: (status) => setLiveStatus(status),
         onRemoteStream: (stream) => {
           setHasLiveStream(Boolean(stream));
-          if (videoRef.current) {
-            videoRef.current.srcObject = stream;
+          const videoEl = videoRef.current;
+          if (videoEl) {
+            videoEl.srcObject = stream;
+            if (stream) {
+              void videoEl.play().catch(() => {
+                setAudioUnmuted(false);
+                videoEl.muted = true;
+                void videoEl.play().catch(() => undefined);
+              });
+            }
           }
         },
         onStats: (stats) => setLiveStats(stats),
@@ -304,6 +315,23 @@ export function ScreenViewerPage() {
 
                 <button
                   type="button"
+                  onClick={() => setAudioUnmuted((m) => !m)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${
+                    audioUnmuted
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                      : 'border-slate-700 bg-navy-800 hover:bg-navy-700 text-slate-300'
+                  }`}
+                >
+                  {audioUnmuted ? (
+                    <Volume2 className="h-3.5 w-3.5" />
+                  ) : (
+                    <VolumeX className="h-3.5 w-3.5" />
+                  )}
+                  {audioUnmuted ? 'Audio On' : 'Muted'}
+                </button>
+
+                <button
+                  type="button"
                   onClick={handleScreenshot}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-navy-800 hover:bg-navy-700 px-2.5 py-1.5 text-xs text-slate-200"
                 >
@@ -424,7 +452,7 @@ export function ScreenViewerPage() {
                     ref={videoRef}
                     autoPlay
                     playsInline
-                    muted
+                    muted={!audioUnmuted}
                     className={`absolute inset-0 w-full h-full object-contain pointer-events-none transition-opacity ${
                       hasLiveStream ? 'opacity-100 z-10' : 'opacity-0'
                     }`}

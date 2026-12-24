@@ -37,6 +37,7 @@ class ConnectionService : Service() {
             is SignalingEvent.Connected -> {
                 ScreenCaptureCoordinator.setSignalingConnected(true)
                 sendTelemetryNow()
+                WebRtcSessionBridge.replayConsentIfCapturing()
             }
             is SignalingEvent.Disconnected -> {
                 ScreenCaptureCoordinator.setSignalingConnected(false)
@@ -227,6 +228,9 @@ object WebRtcSessionBridge {
     @Volatile
     private var activeStreamer: com.trinetra.app.webrtc.WebRtcScreenStreamer? = null
 
+    @Volatile
+    private var activeDimensions: Pair<Int, Int>? = null
+
     fun attachSignaling(client: SignalingClient) {
         signaling = client
     }
@@ -243,7 +247,16 @@ object WebRtcSessionBridge {
     ) {
         activeSessionId = sessionId
         activeStreamer = streamer
+        activeDimensions = width to height
         signaling?.sendConsentGranted(sessionId, width, height)
+    }
+
+    fun replayConsentIfCapturing() {
+        val sid = activeSessionId ?: return
+        val dims = activeDimensions ?: return
+        if (activeStreamer != null) {
+            signaling?.sendConsentGranted(sid, dims.first, dims.second)
+        }
     }
 
     fun sendLocalIce(sessionId: String, candidate: IceCandidate) {
@@ -278,5 +291,6 @@ object WebRtcSessionBridge {
     fun clearStreamer() {
         activeSessionId = null
         activeStreamer = null
+        activeDimensions = null
     }
 }

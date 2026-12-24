@@ -12,7 +12,15 @@ export interface IceServerEntry {
  * so the shared TURN secret never leaves the backend server.
  */
 export function generateEphemeralIceServers(subjectId: string, ttlSeconds = 3600): IceServerEntry[] {
-  const servers: IceServerEntry[] = [{ urls: env.STUN_URL }];
+  const servers: IceServerEntry[] = [
+    {
+      urls: [
+        env.STUN_URL,
+        'stun:stun1.l.google.com:19302',
+        'stun:stun.cloudflare.com:3478',
+      ].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx),
+    },
+  ];
 
   if (env.TURN_URL && env.TURN_SHARED_SECRET) {
     const expiryUnix = Math.floor(Date.now() / 1000) + ttlSeconds;
