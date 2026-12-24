@@ -94,6 +94,7 @@ export function createApp(
       max: 180,
       standardHeaders: true,
       legacyHeaders: false,
+      message: { error: 'Too many requests. Please slow down and try again.' },
     })
   );
 

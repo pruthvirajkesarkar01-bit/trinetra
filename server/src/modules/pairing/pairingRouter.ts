@@ -42,6 +42,7 @@ export function createPairingRouter(repo: TrinetraRepository) {
     max: 30,
     standardHeaders: true,
     legacyHeaders: false,
+    message: { error: 'Too many pairing requests. Please wait a minute and try again.' },
   });
 
   // Web Dashboard creates a single-use, 2-minute expiring pairing request

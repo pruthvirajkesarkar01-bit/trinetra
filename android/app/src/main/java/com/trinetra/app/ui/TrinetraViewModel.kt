@@ -121,8 +121,27 @@ class TrinetraViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(serverBaseUrl = tokenStore.getServerBaseUrl()) }
     }
 
-    fun inspectQrPayload(rawQr: String) {
-        if (_uiState.value.pairingBusy || _uiState.value.pendingApproval != null) return
+    @Volatile
+    private var lastAutoScanRaw: String = ""
+
+    @Volatile
+    private var lastAutoScanAtMs: Long = 0L
+
+    fun inspectQrPayload(rawQr: String, isManual: Boolean = false) {
+        val current = _uiState.value
+        if (current.pairingBusy || current.pendingApproval != null) return
+        if (!isManual && current.pairingError != null) return
+
+        val now = System.currentTimeMillis()
+        if (!isManual) {
+            synchronized(this) {
+                if (rawQr == lastAutoScanRaw && now - lastAutoScanAtMs < 3500L) {
+                    return
+                }
+                lastAutoScanRaw = rawQr
+                lastAutoScanAtMs = now
+            }
+        }
 
         val parsed = PairingPayloadParser.parse(rawQr)
         val payload = parsed.getOrElse { err ->

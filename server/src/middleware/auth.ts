@@ -73,7 +73,8 @@ export function createUserAuthMiddleware(repo: TrinetraRepository) {
 
       req.user = { uid, email, displayName };
       next();
-    } catch {
+    } catch (err) {
+      console.warn('[auth] token verification failed:', err instanceof Error ? err.message : err);
       res.status(401).json({ error: 'Invalid or expired authentication token' });
     }
   };

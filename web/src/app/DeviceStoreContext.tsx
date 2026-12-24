@@ -27,6 +27,8 @@ interface DeviceStoreValue {
   history: SessionHistoryEntry[];
   controlLogs: ControlLogEntry[];
   pairingRequest: PairingRequestState | null;
+  pairingLoading: boolean;
+  pairingError: string | null;
   refreshFromServer: () => Promise<void>;
   startSession: (deviceId: string) => ActiveSession | null;
   stopSession: (sessionId: string, reason?: string) => void;
@@ -35,7 +37,7 @@ interface DeviceStoreValue {
   reconnectSession: (sessionId: string) => void;
   renameDevice: (deviceId: string, nextName: string) => void;
   revokeDevice: (deviceId: string) => void;
-  generatePairingRequest: () => PairingRequestState;
+  generatePairingRequest: () => void;
   simulatePairingApproval: (deviceName?: string) => void;
   expirePairingRequest: () => void;
   clearPairingRequest: () => void;
@@ -124,6 +126,8 @@ export function DeviceStoreProvider({ children }: { children: ReactNode }) {
   );
   const [controlLogs, setControlLogs] = useState<ControlLogEntry[]>([]);
   const [pairingRequest, setPairingRequest] = useState<PairingRequestState | null>(null);
+  const [pairingLoading, setPairingLoading] = useState<boolean>(false);
+  const [pairingError, setPairingError] = useState<string | null>(null);
 
   const refreshFromServer = useCallback(async () => {
     const token = await getIdToken();
@@ -345,41 +349,53 @@ export function DeviceStoreProvider({ children }: { children: ReactNode }) {
     });
   };
 
-  const generatePairingRequest = (): PairingRequestState => {
-    const pairingId = `pair_${Math.random().toString(36).slice(2, 10)}`;
-    const nonce = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
-    const expiresAt = Date.now() + 120 * 1000;
-    const req: PairingRequestState = {
-      pairingId,
-      qrPayload: JSON.stringify({
-        v: 1,
-        app: 'TRINETRA',
+  const generatePairingRequest = useCallback(() => {
+    setPairingError(null);
+
+    if (authMode === 'local') {
+      const pairingId = `pair_${Math.random().toString(36).slice(2, 10)}`;
+      const nonce = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+      const expiresAt = Date.now() + 120 * 1000;
+      const req: PairingRequestState = {
         pairingId,
-        nonce,
+        qrPayload: JSON.stringify({
+          v: 1,
+          app: 'TRINETRA',
+          pairingId,
+          nonce,
+          expiresAt,
+        }),
         expiresAt,
-      }),
-      expiresAt,
-      status: 'pending',
-    };
-    setPairingRequest(req);
+        status: 'pending',
+      };
+      setPairingRequest(req);
+      return;
+    }
 
-    void getIdToken().then((token) => {
-      if (!token) return;
-      apiClient
-        .createPairingRequest()
-        .then((remote) => {
-          setPairingRequest({
-            pairingId: remote.pairingId,
-            qrPayload: remote.qrPayload,
-            expiresAt: remote.expiresAt,
-            status: 'pending',
-          });
-        })
-        .catch(() => undefined);
-    });
-
-    return req;
-  };
+    setPairingLoading(true);
+    setPairingRequest(null);
+    void getIdToken()
+      .then((token) => {
+        if (!token) {
+          throw new Error('Authentication session not ready. Please sign in again.');
+        }
+        return apiClient.createPairingRequest();
+      })
+      .then((remote) => {
+        setPairingRequest({
+          pairingId: remote.pairingId,
+          qrPayload: remote.qrPayload,
+          expiresAt: remote.expiresAt,
+          status: 'pending',
+        });
+      })
+      .catch((err) => {
+        setPairingError(err instanceof Error ? err.message : 'Unable to generate pairing QR code');
+      })
+      .finally(() => {
+        setPairingLoading(false);
+      });
+  }, [authMode, apiClient, getIdToken]);
 
   useEffect(() => {
     if (!pairingRequest || pairingRequest.status !== 'pending') return;
@@ -479,6 +495,8 @@ export function DeviceStoreProvider({ children }: { children: ReactNode }) {
         history,
         controlLogs,
         pairingRequest,
+        pairingLoading,
+        pairingError,
         refreshFromServer,
         startSession,
         stopSession,

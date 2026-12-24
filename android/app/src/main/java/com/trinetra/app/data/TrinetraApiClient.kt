@@ -29,6 +29,22 @@ class TrinetraApiClient {
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
+    private fun parseJsonObject(raw: String, httpCode: Int, fallbackPrefix: String): JSONObject {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return JSONObject()
+        if (trimmed.startsWith("{")) {
+            val parsed = runCatching { JSONObject(trimmed) }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        val cleanSnippet = trimmed.replace(Regex("\\s+"), " ").take(120)
+        val friendly = if (httpCode == 429) {
+            "Too many pairing attempts. Wait 30 seconds and try again."
+        } else {
+            "$fallbackPrefix ($httpCode): $cleanSnippet"
+        }
+        throw IllegalStateException(friendly)
+    }
+
     suspend fun inspectPairing(
         baseUrl: String,
         payload: PairingPayload,
@@ -46,7 +62,7 @@ class TrinetraApiClient {
 
             client.newCall(req).execute().use { res ->
                 val raw = res.body?.string().orEmpty()
-                val json = JSONObject(raw.ifBlank { "{}" })
+                val json = parseJsonObject(raw, res.code, "Inspect failed")
                 if (!res.isSuccessful) {
                     throw IllegalStateException(json.optString("error", "Inspect failed (${res.code})"))
                 }
@@ -82,7 +98,7 @@ class TrinetraApiClient {
 
             client.newCall(req).execute().use { res ->
                 val raw = res.body?.string().orEmpty()
-                val json = JSONObject(raw.ifBlank { "{}" })
+                val json = parseJsonObject(raw, res.code, "Approval failed")
                 if (!res.isSuccessful) {
                     throw IllegalStateException(json.optString("error", "Approval failed (${res.code})"))
                 }

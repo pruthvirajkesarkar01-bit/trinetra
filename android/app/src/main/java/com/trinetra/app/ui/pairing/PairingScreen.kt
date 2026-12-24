@@ -249,7 +249,10 @@ fun PairingScreen(
                 )
                 OutlinedButton(
                     enabled = manualPayload.isNotBlank() && !pairingBusy,
-                    onClick = { onQrScanned(manualPayload) },
+                    onClick = {
+                        onClearError()
+                        onQrScanned(manualPayload)
+                    },
                     border = BorderStroke(1.dp, SlateBorder),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()

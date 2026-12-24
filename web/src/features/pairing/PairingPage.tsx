@@ -1,25 +1,30 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
-import { CheckCircle2, Clock, RefreshCw, ShieldAlert, Smartphone } from 'lucide-react';
+import { Check, CheckCircle2, Clock, Copy, RefreshCw, ShieldAlert, Smartphone } from 'lucide-react';
+import { useAuth } from '../../app/AuthContext';
 import { useDeviceStore } from '../../app/DeviceStoreContext';
 import { DashboardLayout } from '../../components/DashboardLayout';
 
 export function PairingPage() {
+  const { authMode } = useAuth();
   const {
     pairingRequest,
+    pairingLoading,
+    pairingError,
     generatePairingRequest,
     simulatePairingApproval,
     expirePairingRequest,
   } = useDeviceStore();
   const navigate = useNavigate();
   const [secondsLeft, setSecondsLeft] = useState(120);
+  const [copiedPayload, setCopiedPayload] = useState(false);
 
   useEffect(() => {
-    if (!pairingRequest) {
+    if (!pairingRequest && !pairingLoading && !pairingError) {
       generatePairingRequest();
     }
-  }, [pairingRequest, generatePairingRequest]);
+  }, [pairingRequest, pairingLoading, pairingError, generatePairingRequest]);
 
   useEffect(() => {
     if (!pairingRequest || pairingRequest.status !== 'pending') return;
@@ -53,7 +58,26 @@ export function PairingPage() {
         <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
           {/* QR Card */}
           <div className="md:col-span-6 rounded-2xl border border-slate-800 bg-navy-900 p-6 flex flex-col items-center justify-center text-center">
-            {pairingRequest?.status === 'approved' ? (
+            {pairingLoading ? (
+              <div className="py-12 space-y-3">
+                <RefreshCw className="h-8 w-8 text-azure-400 animate-spin mx-auto" />
+                <p className="text-sm text-slate-300">Generating secure pairing QR code...</p>
+              </div>
+            ) : pairingError ? (
+              <div className="py-8 space-y-4">
+                <ShieldAlert className="h-12 w-12 text-rose-400 mx-auto" />
+                <h2 className="text-lg font-semibold text-white">Could Not Generate QR Code</h2>
+                <p className="text-sm text-rose-300">{pairingError}</p>
+                <button
+                  type="button"
+                  onClick={() => generatePairingRequest()}
+                  className="inline-flex items-center gap-2 rounded-xl bg-azure-600 hover:bg-azure-500 px-4 py-2.5 text-xs font-semibold text-white"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  Retry
+                </button>
+              </div>
+            ) : pairingRequest?.status === 'approved' ? (
               <div className="py-8 space-y-4">
                 <CheckCircle2 className="h-12 w-12 text-emerald-400 mx-auto" />
                 <h2 className="text-lg font-semibold text-white">Device Paired Successfully</h2>
@@ -124,14 +148,33 @@ export function PairingPage() {
                     Regenerate
                   </button>
                   <button
-                    id="simulate-approve-btn"
+                    id="copy-qr-json-btn"
                     type="button"
-                    onClick={() => simulatePairingApproval()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-azure-600/20 border border-azure-500/40 hover:bg-azure-600/30 px-3.5 py-2 text-xs font-medium text-azure-300"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(pairingRequest.qrPayload);
+                      setCopiedPayload(true);
+                      window.setTimeout(() => setCopiedPayload(false), 2000);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-navy-800 hover:bg-navy-700 px-3.5 py-2 text-xs font-medium text-slate-200"
                   >
-                    <Smartphone className="h-3.5 w-3.5" />
-                    Preview Approval
+                    {copiedPayload ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    {copiedPayload ? 'Copied JSON' : 'Copy QR JSON'}
                   </button>
+                  {authMode === 'local' ? (
+                    <button
+                      id="simulate-approve-btn"
+                      type="button"
+                      onClick={() => simulatePairingApproval()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-azure-600/20 border border-azure-500/40 hover:bg-azure-600/30 px-3.5 py-2 text-xs font-medium text-azure-300"
+                    >
+                      <Smartphone className="h-3.5 w-3.5" />
+                      Preview Approval
+                    </button>
+                  ) : null}
                 </div>
               </div>
             ) : null}

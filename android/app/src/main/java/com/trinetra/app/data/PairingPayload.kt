@@ -15,7 +15,11 @@ data class PairingPayload(
 object PairingPayloadParser {
     fun parse(raw: String): Result<PairingPayload> {
         return runCatching {
-            val json = JSONObject(raw.trim())
+            val trimmed = raw.trim()
+            require(trimmed.startsWith("{")) {
+                "Invalid pairing code. Scan the QR image or click 'Copy QR JSON' on the Web Dashboard."
+            }
+            val json = JSONObject(trimmed)
             val version = json.optInt("v", -1)
             val app = json.optString("app", "")
             val pairingId = json.optString("pairingId", "").trim()

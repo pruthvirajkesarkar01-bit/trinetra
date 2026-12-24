@@ -76,11 +76,15 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<DecodedIdT
   if (!app) {
     throw new Error('Firebase Admin is not configured');
   }
-  return getAuth(app).verifyIdToken(idToken, true);
+  return getAuth(app).verifyIdToken(idToken);
 }
 
 export async function revokeFirebaseUserTokens(uid: string): Promise<void> {
   const app = getFirebaseApp();
   if (!app) return;
-  await getAuth(app).revokeRefreshTokens(uid);
+  try {
+    await getAuth(app).revokeRefreshTokens(uid);
+  } catch (err) {
+    console.warn('[firebase] revokeRefreshTokens fallback to Firestore revocation timestamp:', err);
+  }
 }
