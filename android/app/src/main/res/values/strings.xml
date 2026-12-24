@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">TRINETRA</string>
+    <string name="accessibility_service_description">Allows TRINETRA to perform user-authorized remote taps, swipes, scrolling, and navigation during active support sessions. Never active without an ongoing screen-sharing session and visible Stop indicator.</string>
+</resources>

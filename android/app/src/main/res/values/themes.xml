@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.Trinetra" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#050B16</item>
+        <item name="android:navigationBarColor">#050B16</item>
+    </style>
+</resources>

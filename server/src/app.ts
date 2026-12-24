@@ -1,0 +1,113 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import cors from 'cors';
+import express from 'express';
+import rateLimit from 'express-rate-limit';
+import helmet from 'helmet';
+import { env } from './config/env.js';
+import { getFirestoreDb, hasFirebaseConfig } from './config/firebase.js';
+import { createAuthRouter } from './modules/auth/authRouter.js';
+import { createDevicesRouter } from './modules/devices/devicesRouter.js';
+import { createPairingRouter } from './modules/pairing/pairingRouter.js';
+import { createSessionsRouter } from './modules/sessions/sessionsRouter.js';
+import { SignalingControlBus } from './modules/signaling/controlBus.js';
+import {
+  FirestoreRepository,
+  InMemoryRepository,
+  type TrinetraRepository,
+} from './store/repository.js';
+
+export function createDefaultRepository(): TrinetraRepository {
+  const db = getFirestoreDb();
+  return db ? new FirestoreRepository(db) : new InMemoryRepository();
+}
+
+function resolveWebDistDir(): string | null {
+  const candidates = [
+    path.resolve(process.cwd(), 'web/dist'),
+    path.resolve(process.cwd(), '../web/dist'),
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, 'index.html'))) {
+      return dir;
+    }
+  }
+  return null;
+}
+
+export function createApp(
+  repository: TrinetraRepository = createDefaultRepository(),
+  controlBus: SignalingControlBus = new SignalingControlBus()
+) {
+  const app = express();
+  app.set('trust proxy', 1);
+
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'", 'https://apis.google.com', 'https://*.firebaseapp.com'],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+          imgSrc: ["'self'", 'data:', 'https://*.googleusercontent.com'],
+          frameSrc: ["'self'", 'https://*.firebaseapp.com', 'https://accounts.google.com'],
+          connectSrc: [
+            "'self'",
+            'wss:',
+            'ws:',
+            'https://*.googleapis.com',
+            'https://*.firebaseio.com',
+            'https://*.firebaseapp.com',
+          ],
+        },
+      },
+    })
+  );
+
+  app.use(
+    cors({
+      origin: env.CORS_ORIGIN.split(',').map((origin) => origin.trim()),
+      credentials: true,
+    })
+  );
+  app.use(express.json({ limit: '256kb' }));
+  app.use(
+    rateLimit({
+      windowMs: 60 * 1000,
+      max: 180,
+      standardHeaders: true,
+      legacyHeaders: false,
+    })
+  );
+
+  app.get('/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      service: 'trinetra-server',
+      firebaseConfigured: hasFirebaseConfig(),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.use('/api/auth', createAuthRouter(repository, controlBus));
+  app.use('/api/devices', createDevicesRouter(repository, controlBus));
+  app.use('/api/pairing', createPairingRouter(repository));
+  app.use('/api/sessions', createSessionsRouter(repository, controlBus));
+
+  const webDist = resolveWebDistDir();
+  if (webDist && env.NODE_ENV !== 'test') {
+    app.use(express.static(webDist));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/') || req.path.startsWith('/ws') || req.path === '/health') {
+        next();
+        return;
+      }
+      res.sendFile(path.join(webDist, 'index.html'));
+    });
+  }
+
+  return app;
+}

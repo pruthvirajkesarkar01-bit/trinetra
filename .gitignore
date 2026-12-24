@@ -1,0 +1,31 @@
+# Node / JS / TS
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*serviceAccountKey*.json
+google-services.json
+
+# Android / Gradle
+android/.gradle/
+android/**/build/
+android/local.properties
+android/*.iml
+android/.idea/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db

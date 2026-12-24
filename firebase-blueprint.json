@@ -1,0 +1,44 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "TRINETRA operator profile",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 320 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "tokensRevokedAtMs": { "type": "number" }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt", "tokensRevokedAtMs"]
+    },
+    "Device": {
+      "title": "Device",
+      "description": "Paired Android device owned by an authenticated user",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 80 },
+        "manufacturer": { "type": "string", "maxLength": 60 },
+        "model": { "type": "string", "maxLength": 80 },
+        "androidVersion": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "maxLength": 20 },
+        "networkType": { "type": "string", "maxLength": 60 },
+        "quality": { "type": "string", "maxLength": 20 },
+        "accessibilityEnabled": { "type": "boolean" },
+        "revoked": { "type": "boolean" }
+      },
+      "required": ["id", "ownerId", "name", "manufacturer", "model", "androidVersion", "status"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": { "schema": "User", "description": "Operator profile" },
+    "/devices/{deviceId}": { "schema": "Device", "description": "Owner-bound Android devices" },
+    "/pairing_requests/{pairingId}": { "schema": "User", "description": "Server-managed single-use QR pairing" },
+    "/active_sessions/{sessionId}": { "schema": "Device", "description": "Server-managed active sessions" },
+    "/session_history/{sessionId}": { "schema": "Device", "description": "Server-managed audit history" }
+  }
+}

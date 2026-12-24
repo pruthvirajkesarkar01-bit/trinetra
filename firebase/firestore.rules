@@ -1,0 +1,124 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection users/{uid}: uid (string, == uid, immutable, <= 128), email (string, <= 320), displayName (string, <= 100), createdAt (string, <= 64), updatedAt (string, <= 64), tokensRevokedAtMs (number, >= 0, server-managed)
+// - Collection devices/{deviceId}: id (string, <= 64), ownerId (string, == request.auth.uid, immutable, <= 128), name (string, 1..80), manufacturer (string, <= 60), model (string, <= 80), androidVersion (string, <= 40), status (string, <= 20), batteryLevel (number or null), isCharging (bool), networkType (string, <= 60), quality (string, <= 20), accessibilityEnabled (bool), lastSeenAt (string, <= 64), createdAt (string, <= 64), revoked (bool), tokenVersion (number)
+// - Collection pairing_requests/{pairingId}: ownerId (string, <= 128), ownerEmail (string, <= 320), nonceHash (string, <= 128), status (string, <= 20), expiresAtMs (number), createdAt (string, <= 64), approvedDeviceId (string or null)
+// - Collection active_sessions/{sessionId}: sessionId (string, <= 64), ownerId (string, <= 128), deviceId (string, <= 64), deviceName (string, <= 80), status (string, <= 30), startedAt (string, <= 64), expiresAt (string, <= 64), remoteControlEnabled (bool)
+// - Collection session_history/{sessionId}: sessionId (string, <= 64), ownerId (string, <= 128), deviceId (string, <= 64), deviceName (string, <= 80), startedAt (string, <= 64), endedAt (string, <= 64), durationSeconds (number), endReason (string, <= 120)
+//
+// Access Matrix:
+// - users/{uid}: get/list: owner only (uid == request.auth.uid); create/update: owner only with strict schema validation and tokensRevokedAtMs locked to 0 / immutable; delete: denied
+// - devices/{deviceId}: get/list: owner only (resource.data.ownerId == request.auth.uid); create/delete: server-only (Admin SDK); update: owner only, strictly restricted to renaming 'name' with all other fields immutable
+// - pairing_requests/{pairingId}: get/list: owner only; create/update/delete: server-only (Admin SDK)
+// - active_sessions/{sessionId}: get/list: owner only; create/update/delete: server-only (Admin SDK)
+// - session_history/{sessionId}: get/list: owner only; create/update/delete: server-only (Admin SDK)
+// - _server_internal/{doc}: denied to all clients
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() <= 320
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isValidUser(data) {
+      return hasRequiredFields(['uid', 'email', 'displayName', 'createdAt', 'updatedAt', 'tokensRevokedAtMs'])
+        && hasOnlyAllowedFields(['uid', 'email', 'displayName', 'createdAt', 'updatedAt', 'tokensRevokedAtMs'])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && isValidEmail(data.email)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.createdAt is string
+        && data.createdAt.size() <= 64
+        && data.updatedAt is string
+        && data.updatedAt.size() <= 64
+        && data.tokensRevokedAtMs is number
+        && data.tokensRevokedAtMs >= 0;
+    }
+
+    function isValidDeviceRename(data) {
+      return hasOnlyAllowedFields([
+          'id', 'ownerId', 'name', 'manufacturer', 'model', 'androidVersion',
+          'status', 'batteryLevel', 'isCharging', 'networkType', 'quality',
+          'accessibilityEnabled', 'lastSeenAt', 'createdAt', 'revoked', 'tokenVersion'
+        ])
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80;
+    }
+
+    match /users/{uid} {
+      allow get, list: if isOwner(uid);
+      allow create: if isOwner(uid)
+        && isValidUser(request.resource.data)
+        && request.resource.data.uid == uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.tokensRevokedAtMs == 0;
+      allow update: if isOwner(uid)
+        && isValidUser(request.resource.data)
+        && areImmutableFieldsUnchanged(['uid', 'createdAt', 'tokensRevokedAtMs']);
+      allow delete: if false;
+    }
+
+    match /devices/{deviceId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create, delete: if false;
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidDeviceRename(request.resource.data)
+        && areImmutableFieldsUnchanged([
+          'id', 'ownerId', 'manufacturer', 'model', 'androidVersion',
+          'status', 'batteryLevel', 'isCharging', 'networkType', 'quality',
+          'accessibilityEnabled', 'lastSeenAt', 'createdAt', 'revoked', 'tokenVersion'
+        ]);
+    }
+
+    match /pairing_requests/{pairingId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    match /active_sessions/{sessionId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    match /session_history/{sessionId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    match /_server_internal/{docId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
